@@ -1,3 +1,6 @@
+> **codex-status-line** is a fork of [sirmalloc/ccstatusline](https://github.com/sirmalloc/ccstatusline) that adds a status line provider for the Codex CLI.
+> The Codex work lives in [`codex-provider/`](codex-provider/README.md) on the `codex-provider` branch. Everything below this note is the upstream ccstatusline README, unchanged.
+
 <div align="center">
 
 <pre>

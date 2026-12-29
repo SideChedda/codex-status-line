@@ -102,7 +102,7 @@ try {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`); // must get no reply
 
     const { tools } = (await call('tools/list', {})).result;
-    assert.equal(tools.length, 3);
+    assert.equal(tools.length, 4);
     for (const tool of tools) {
         const entries = tool._meta['openai/ui'].entrypoints.filter(entry => entry.type === 'statusline');
         assert.equal(entries.length, 1, `${tool.name}: exactly one statusline entrypoint`);

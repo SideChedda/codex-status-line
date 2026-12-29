@@ -39,5 +39,6 @@ node codex-provider/test-hello.mjs
 | hello (plain) | Does the plumbing work at all? | Model, effort, state, folder and context in theme colours |
 | hello (powerline) | Can row backgrounds draw ccstatusline's look? | Solid colour blocks joined by triangle separators, with padding inside each block |
 | hello (two lines) | Can the footer hold more than one line? | "line 2" appears under "line 1", not beside it |
+| hello (stacked powerline) | Can powerline rows stack? | Three rows of colour blocks, one under another |
 
 To remove it again: `codex mcp remove codex-status-line`.

@@ -2,11 +2,12 @@
 // codex-status-line: Phase 0 hello-world provider.
 //
 // A dependency-free MCP server (newline-delimited JSON-RPC over stdio) that
-// advertises three Codex status line providers. Each one is a probe:
+// advertises four Codex status line providers. Each one is a probe:
 //
 //   hello-plain      coloured text in one row       -> proves the plumbing
 //   hello-powerline  background segments + glyphs   -> proves the ccstatusline look
 //   hello-two-lines  a line break inside the footer -> proves multi-line layout
+//   hello-stacked    three powerline rows, stacked  -> proves the full ccstatusline layout
 //
 // Contract (Codex CLI 0.171+, "Custom status line"): the tool advertises a
 // `statusline` entrypoint in `_meta["openai/ui"]`; Codex reads that resource
@@ -33,11 +34,12 @@ const C = {
 };
 
 const PROVIDERS = [
+
     {
         name: 'hello-plain',
-        title: 'codex-status-line: hello (plain)',
-        description: 'Probe 1: coloured text in one row.',
-        render: renderPlain
+        title: 'codex-status-line: compact',
+        description: 'Model, workspace, context used, and remaining usage allowances.',
+        render: renderCompact
     },
     {
         name: 'hello-powerline',
@@ -50,6 +52,12 @@ const PROVIDERS = [
         title: 'codex-status-line: hello (two lines)',
         description: 'Probe 3: a line break inside the footer.',
         render: renderTwoLines
+    },
+    {
+        name: 'hello-stacked',
+        title: 'codex-status-line: hello (stacked powerline)',
+        description: 'Probe 4: three powerline rows stacked, the ccstatusline layout.',
+        render: renderStacked
     }
 ].map(p => ({ ...p, uri: `ui://${SERVER.name}/${p.name}` }));
 
@@ -64,8 +72,33 @@ function fields(state) {
         runState: thread.agent?.state || null,
         dir: cwd.split(/[\\/]/).filter(Boolean).pop() || cwd || '~',
         context: typeof used === 'number' ? `${Math.round(used)}%` : null,
-        version: state?.app?.cli_version || null
+        version: state?.app?.cli_version || null,
+        weekly: weeklyUsage(state),
+        cost: typeof thread.usage?.cost?.total_cost_usd === 'number' ? `$${thread.usage.cost.total_cost_usd.toFixed(2)}` : null,
+        clock: sessionClock(thread.id)
     };
+}
+
+// The weekly allowance is whichever rate-limit window is 10,080 minutes long.
+function weeklyUsage(state) {
+    for (const limit of state?.account?.rate_limits ?? []) {
+        for (const window of [limit?.primary_limit, limit?.secondary_limit]) {
+            if (window?.window_minutes === 10080 && typeof window.used_percent === 'number')
+                return `${Math.round(window.used_percent)}%`;
+        }
+    }
+    return null;
+}
+
+// Codex sends no session duration, so the clock starts when this process
+// first sees a thread id.
+const firstSeen = new Map();
+function sessionClock(threadId) {
+    const key = threadId ?? 'unknown';
+    if (!firstSeen.has(key))
+        firstSeen.set(key, Date.now());
+    const minutes = Math.floor((Date.now() - firstSeen.get(key)) / 60000);
+    return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
 }
 
 // ── UI tree helpers (elements available in Codex 0.172: text, row, bold…) ───
@@ -73,17 +106,31 @@ const text = (value, props) => (props ? { type: 'text', props, children: [value]
 const row = (props, children) => ({ type: 'row', props, children });
 const pad = value => `${NBSP}${value}${NBSP}`;
 
-function renderPlain(state) {
+function renderCompact(state) {
     const f = fields(state);
     const children = [text(f.model, { color: 'status-model', weight: 'bold' })];
     if (f.effort)
         children.push(text(f.effort, { color: 'status-mode' }));
-    if (f.runState)
-        children.push({ type: 'italic', children: [f.runState] });
     children.push(text(f.dir, { color: 'status-path' }));
     if (f.context)
-        children.push(text(`ctx ${f.context}`, { color: 'status-usage' }));
-    return row({ gap: 2 }, children);
+        children.push(text(`ctx ${f.context} used`, { color: 'status-usage' }));
+    for (const limit of state?.account?.rate_limits ?? []) {
+        for (const window of [limit.primary_limit, limit.secondary_limit]) {
+            if (!window || !Number.isFinite(window.used_percent))
+                continue;
+            const minutes = window.window_minutes;
+            const duration = minutes === 10080 ? 'week' :
+                minutes > 0 && minutes % 60 === 0 ? `${minutes / 60}h` :
+                minutes > 0 ? `${minutes}m` : 'limit';
+            const label = limit.limit_name || limit.limit_id || '';
+            const remaining = Math.max(0, Math.min(100, 100 - window.used_percent));
+            children.push(text(`${label ? `${label} ` : ''}${duration} ${Math.round(remaining)}% left`,
+                { color: remaining <= 10 ? 'red' : remaining <= 25 ? 'yellow' : 'status-limit' }));
+        }
+    }
+    if (f.runState)
+        children.push(text(f.runState, { color: 'status-state' }));
+    return row({ gap: 2, wrap: 'wrap' }, children);
 }
 
 // One powerline line: each segment is a row with a background; the separator
@@ -132,6 +179,19 @@ function renderTwoLines(state) {
             text(second, { color: 'status-path' })
         ]
     };
+}
+
+// Three powerline rows inside one text element. A row is a block, so each one
+// should start its own line: the layout the ccstatusline config uses.
+function renderStacked(state) {
+    const f = fields(state);
+    const seg = (label, bg, fg = C.bg) => ({ label, bg, fg });
+    const lines = [
+        [seg(f.model, C.purple), f.effort && seg(f.effort, C.comment, C.fg), seg(`week ${f.weekly ?? '–'}`, C.fg)],
+        [seg(f.clock, C.pink), seg(`ctx ${f.context ?? '–'}`, C.fg), f.runState && seg(f.runState, C.orange)],
+        [seg(f.cost ?? '$–', C.pink), seg(f.dir, C.green), f.version && seg(`codex ${f.version}`, C.comment, C.fg)]
+    ];
+    return { type: 'text', children: lines.map(line => powerline(line.filter(Boolean))) };
 }
 
 // ── MCP plumbing ────────────────────────────────────────────────────────────
